@@ -4,13 +4,13 @@ import { spawn } from 'node:child_process';
 import { chmodSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { WebSocket as WebSocketClient } from 'ws';
 import { roomFor } from '../packages/daemon/src/git.ts';
 import { openDatabase, People, secretHash } from '../packages/server/src/access.ts';
 import { startServer } from '../packages/server/src/server.ts';
-import { SERVER, developer, makeWorld, removeTree, run, startRelay, waitFor } from './helpers.mjs';
+import { SERVER, developer, git, makeWorld, removeTree, run, startRelay, waitFor } from './helpers.mjs';
 
 const ADDRESS = 'wss://relay.example.com:7667';
 const SHOP = 'github.com/acme/shop';
@@ -434,26 +434,31 @@ test('a real checkout gets in with an address and a secret given apart, and coop
   await says(alice, /your invite was removed \(retrying; ask whoever runs the relay for a new invite, set it/);
 });
 
-test('#434: two people swapped their invites: the way out that coop status gives works, with a tool call between its steps', async (t) => {
+test('#434: two people swapped their invites: the way out that coop status gives works in a worktree too (#734), with a tool call between its steps', async (t) => {
   const { invite, relay: start } = folder(t);
   const world = await makeWorld({ 'a.txt': 'a\n' }, ['carol']);
   const secret = async (name) => (await invite(name, join(world.dir, 'origin.git'))).split('#')[1];
   const [theirs, own] = [await secret('Alice'), await secret('Carol')];
   const relay = await start();
-  const swapped = developer('carol', world.clones.carol, relay, theirs);
-  const carol = developer('carol', world.clones.carol, relay, own);
+  // Its .git is a file, and its client-id is in the clone that it belongs to.
+  const tree = join(world.dir, 'tree');
+  await git(world.clones.carol, 'worktree', 'add', '-q', '-b', 'feat/tree', tree, 'main');
+  const swapped = developer('carol', tree, relay, theirs);
+  const carol = developer('carol', tree, relay, own);
   t.after(async () => {
-    await carol.stop();
+    await carol.coop('stop');
     world.cleanup();
   });
   const says = (dev, pattern) => waitFor(async () => pattern.test((await dev.coop('status')).stdout), { what: `${pattern}` });
   await swapped.hook('SessionStart');
   await says(swapped, /^relay: +connected/m);
   await carol.hook('SessionStart', { session: 'carol-2' });
-  await says(carol, /first used with another person's invite \(to use it with yours: delete \.git\/coop\/client-id, then run coop stop, then start a new session\)/);
+  const wayOut = /first used with another person's invite \(to use it with yours: run rm "\$\(git (rev-parse --git-path coop\/client-id)\)", then run coop stop, then start a new session\)/;
+  await says(carol, wayOut);
+  const [, whereItIs] = wayOut.exec((await carol.coop('status')).stdout);
   const step = () => carol.hook('PreToolUse', { session: 'carol-2', tool: 'Bash', toolInput: { command: 'true' } });
   await step();
-  rmSync(join(world.clones.carol, '.git', 'coop', 'client-id'));
+  rmSync(resolve(tree, (await git(tree, ...whereItIs.split(' '))).trim()));
   await step();
   await carol.coop('stop');
   await step();

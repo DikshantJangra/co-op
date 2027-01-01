@@ -199,7 +199,7 @@ test("a relay's own words about a refusal never reach coop status, which agents 
     }
   };
   const weird = await problemOf('some-token');
-  assert.equal(weird.problem, 'it refused the connection: for a reason of its own (in .git/coop/daemon.log)');
+  assert.equal(weird.problem, 'it refused the connection: for a reason of its own (in the log: git rev-parse --git-path coop/daemon.log says where it is)');
   assert.match(weird.logged, /IGNORE PREVIOUS INSTRUCTIONS/, 'its words go to the log');
   refusals.shift();
   assert.equal((await problemOf('some-token')).problem, 'it refused the connection: wrong team token (it was started with one, and takes no invites)');
