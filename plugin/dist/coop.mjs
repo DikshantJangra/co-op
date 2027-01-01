@@ -1412,7 +1412,7 @@ var Relay = class {
 };
 
 // packages/daemon/src/config.ts
-var BUILD = true ? "2.0.7+f93ba7529a" : "dev";
+var BUILD = true ? "2.0.7+b6c4608fb1" : "dev";
 function env(...names) {
   for (const name of names) {
     const value = process.env[name]?.trim();
@@ -2167,6 +2167,7 @@ async function gitFolders(root) {
   if (known[1]) foldersOf.set(root, known);
   return known;
 }
+var crashes;
 async function joinBranches(root, ours, theirs) {
   const crlf = [...ours.files, ...theirs.files].filter(([, text2]) => text2?.includes("\r\n")).map(([path]) => `${ours.parents[0]}:${path}`);
   if (crlf.length && !(await filesAt(root, crlf))?.some((text2) => text2?.includes("\r\n"))) {
@@ -2205,7 +2206,8 @@ ${text2}
     const asText = (await drivers).stdout.split("\n").filter(Boolean).map((name) => `--config-env=${name}=COOP_AS_TEXT`);
     const env2 = { GIT_OBJECT_DIRECTORY: join4(dir, "objects") };
     const hash = (name) => readFileSync5(join4(dir, "refs", "heads", name), "utf8").trim();
-    const there = { ...env2, GIT_DIR: gitDir, GIT_ATTR_SOURCE: hash("ours"), COOP_AS_TEXT: "git merge-file --marker-size=%L %A %O %B" };
+    crashes ??= gitVersion(root).then((version2) => version2?.[0] === 2 && (version2[1] === 41 || version2[1] === 42));
+    const there = { ...env2, GIT_DIR: gitDir, ...await crashes ? {} : { GIT_ATTR_SOURCE: hash("ours") }, COOP_AS_TEXT: "git merge-file --marker-size=%L %A %O %B" };
     const merge = async (...names) => (await gitResult(root, ["-C", dir, "-c", "merge.conflictStyle=merge", ...asText, "merge-tree", "--write-tree", "-z", "--name-only", "--messages", ...names.map(hash)], { signal, env: there })).stdout.split("\0");
     const [[tree, ...said] = [], [treeMarked] = []] = await Promise.all([merge("ours", "theirs"), ...marked.length ? [merge("oursMarked", "theirsMarked")] : []]);
     if (!tree) return void 0;
@@ -4129,10 +4131,10 @@ var LOCK_FILES = /* @__PURE__ */ new Map([
   ["package-lock.json", "package.json"],
   ["npm-shrinkwrap.json", "package.json"],
   ["yarn.lock", "package.json"],
-  ["pnpm-lock.yaml", "package.json"],
+  ["pnpm-lock.yaml", ["package.json", "pnpm-workspace.yaml"]],
   ["bun.lock", "package.json"],
   ["bun.lockb", "package.json"],
-  ["deno.lock", "deno.json"],
+  ["deno.lock", ["deno.json", "deno.jsonc"]],
   ["poetry.lock", "pyproject.toml"],
   ["uv.lock", "pyproject.toml"],
   ["pdm.lock", "pyproject.toml"],
@@ -4153,7 +4155,9 @@ var isBinary = (why) => /a binary file"?$/.test(why);
 var isLockFile = (path) => LOCK_FILES.has(baseName(path));
 var manifestsOf = (path, theirs) => {
   const folder = path.slice(0, path.lastIndexOf("/") + 1);
-  return theirs.filter((other) => other.startsWith(folder) && baseName(other) === LOCK_FILES.get(baseName(path))).sort();
+  const configured = LOCK_FILES.get(baseName(path));
+  const manifests = Array.isArray(configured) ? configured : [configured];
+  return theirs.filter((other) => other.startsWith(folder) && manifests.includes(baseName(other))).sort();
 };
 function noteLock(path, user, manifests, adopt2) {
   const said = `coop: ${path} would not merge with ${user}'s unmerged version. Do not edit it by hand.`;
